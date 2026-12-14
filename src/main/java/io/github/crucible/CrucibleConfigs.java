@@ -148,14 +148,16 @@ public class CrucibleConfigs extends YamlConfig {
     @Comment("Size of cached chunk")
     public int crucible_chunkCacheSize = 256;
 
-    @Comments({"Maximum number of chunks the server streams to a single player per tick.",
-            "Forge sends 5, which was also its packet size; the two are separate settings here and",
-            "the default is 20, draining a join queue in a quarter of the ticks. Raising it further",
-            "keeps speeding up joining and teleporting.",
-            "Chunks still leave in bulk packets of at most 'max-bulk-chunks' (spigot.yml), so this",
-            "only changes how many of those a tick may send. Keep it at 50 or below, and lower it",
-            "when many players can be streaming at once: every chunk in the budget is serialized on",
-            "the server thread before it leaves."})
+    @Comments({"Send at most one bulk chunk packet per player per server tick, after movement updates.",
+            "Wait at least half a tick between sends and defer chunks while the connection is backed up.",
+            "Terrain may fill in more slowly on joins and teleports.",
+            "Set to false to restore the original chunk bursts during player updates."})
+    public boolean crucible_optimization_paceChunkSends = true;
+
+    @Comments({"Chunk budget per player. With pacing enabled the smaller of this value and",
+            "'max-bulk-chunks' (spigot.yml) is sent each tick. The defaults allow 5 chunks per tick.",
+            "Without pacing, each player update can send the whole budget across multiple packets.",
+            "Keep this at 50 or below. Each chunk is serialized on the server thread."})
     public int crucible_optimization_maxChunkSendsPerTick = 20;
 
     @Comments({"Deflate level for the bulk packets that stream chunks to players, from 0 to 9, or",

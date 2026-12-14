@@ -13,7 +13,7 @@
  import java.util.Collection;
  import java.util.HashSet;
  import java.util.Iterator;
-@@ -106,24 +106,41 @@
+@@ -106,24 +106,42 @@
  import net.minecraftforge.event.entity.player.PlayerDropsEvent;
  import net.minecraftforge.event.world.ChunkWatchEvent;
  
@@ -45,6 +45,7 @@
      public double managedPosX;
      public double managedPosZ;
      public final List loadedChunks = new LinkedList();
++    private long lastPacedChunkSendNanos;
 -    private final List destroyedItemsNetCache = new LinkedList();
 +    public final List destroyedItemsNetCache = new LinkedList();
      private final StatisticsFile field_147103_bO;
@@ -59,7 +60,7 @@
      private EntityPlayer.EnumChatVisibility chatVisibility;
      private boolean chatColours = true;
      private long field_143005_bX = System.currentTimeMillis();
-@@ -131,6 +148,42 @@
+@@ -131,6 +149,42 @@
      public boolean isChangingQuantityOnly;
      public int ping;
      public boolean playerConqueredTheEnd;
@@ -102,7 +103,7 @@
      private static final String __OBFID = "CL_00001440";
  
      public EntityPlayerMP(MinecraftServer p_i45285_1_, WorldServer p_i45285_2_, GameProfile p_i45285_3_, ItemInWorldManager p_i45285_4_)
-@@ -153,6 +206,16 @@
+@@ -153,6 +207,16 @@
          {
              this.setPosition(this.posX, this.posY + 1.0D, this.posZ);
          }
@@ -119,7 +120,7 @@
      }
  
      public void readEntityFromNBT(NBTTagCompound p_70037_1_)
-@@ -170,14 +233,57 @@
+@@ -170,14 +234,57 @@
                  this.theItemInWorldManager.setGameType(WorldSettings.GameType.getByID(p_70037_1_.getInteger("playerGameType")));
              }
          }
@@ -177,15 +178,48 @@
      public void addExperienceLevel(int p_82242_1_)
      {
          super.addExperienceLevel(p_82242_1_);
-@@ -235,12 +341,16 @@
+@@ -235,12 +342,49 @@
  
++        // Riding can trigger additional player updates during the same server tick.
++        if (!CrucibleConfigs.configs.crucible_optimization_paceChunkSends)
++        {
++            this.sendPendingChunks();
++        }
++    }
++
++    public void sendPendingChunks()
++    {
          if (!this.loadedChunks.isEmpty())
          {
 -            ArrayList arraylist = new ArrayList();
-+            // Crucible start - stream several bulk packets per tick instead of a single one.
++            // Crucible start - leave deferred chunks in the normal watch/unload queue.
++            final boolean paced = CrucibleConfigs.configs.crucible_optimization_paceChunkSends;
++            if (paced)
++            {
++                if (this.isDead || this.playerNetServerHandler == null || this.playerNetServerHandler.playerEntity != this)
++                {
++                    return;
++                }
++
++                // Catch-up ticks can run back to back. Leave half a normal tick between
++                // bulk sends without skipping a whole tick for small timing variations.
++                if (this.lastPacedChunkSendNanos != 0L
++                        && System.nanoTime() - this.lastPacedChunkSendNanos < CrucibleConfigs.configs.getTickTime() / 2)
++                {
++                    return;
++                }
++
++                io.netty.channel.Channel channel = this.playerNetServerHandler.netManager.channel();
++                if (channel == null || !channel.isActive() || !channel.isWritable())
++                {
++                    return;
++                }
++            }
++
 +            // A zero or negative packet size would make the slicing loop below spin forever.
 +            final int chunksPerPacket = Math.max(1, this.worldObj.getSpigotConfig().maxBulkChunk);   // Spigot // Cauldron
-+            final int chunksPerTick = Math.max(1, CrucibleConfigs.configs.crucible_optimization_maxChunkSendsPerTick);
++            final int budget = Math.max(1, CrucibleConfigs.configs.crucible_optimization_maxChunkSendsPerTick);
++            final int chunksPerTick = paced ? Math.min(budget, chunksPerPacket) : budget;
 +            ArrayList chunkSendBatch = new ArrayList(chunksPerTick);
 +            ArrayList chunkSendTileEntities = new ArrayList();
 +
@@ -198,7 +232,7 @@
              {
                  ChunkCoordIntPair chunkcoordintpair = (ChunkCoordIntPair)iterator1.next();
  
-@@ -248,13 +358,22 @@
+@@ -248,13 +392,22 @@
                  {
                      if (this.worldObj.blockExists(chunkcoordintpair.chunkXPos << 4, 0, chunkcoordintpair.chunkZPos << 4))
                      {
@@ -225,7 +259,7 @@
                              iterator1.remove();
                          }
                      }
-@@ -265,26 +384,26 @@
+@@ -265,26 +418,30 @@
                  }
              }
  
@@ -238,6 +272,10 @@
 -                Iterator iterator2 = arraylist1.iterator();
 +                int to = Math.min(from + chunksPerPacket, chunkSendBatch.size());
 +                this.playerNetServerHandler.sendPacket(new S26PacketMapChunkBulk(chunkSendBatch.subList(from, to)));
++                if (paced)
++                {
++                    this.lastPacedChunkSendNanos = System.nanoTime();
++                }
 +            }
  
 -                while (iterator2.hasNext())
@@ -268,7 +306,7 @@
          }
      }
  
-@@ -297,9 +416,16 @@
+@@ -297,9 +454,16 @@
              for (int i = 0; i < this.inventory.getSizeInventory(); ++i)
              {
                  ItemStack itemstack = this.inventory.getStackInSlot(i);
@@ -287,7 +325,7 @@
                      Packet packet = ((ItemMapBase)itemstack.getItem()).func_150911_c(itemstack, this.worldObj, this);
  
                      if (packet != null)
-@@ -309,9 +435,10 @@
+@@ -309,9 +473,10 @@
                  }
              }
  
@@ -299,7 +337,7 @@
                  this.lastHealth = this.getHealth();
                  this.lastFoodLevel = this.foodStats.getFoodLevel();
                  this.wasHungry = this.foodStats.getSaturationLevel() == 0.0F;
-@@ -320,16 +447,18 @@
+@@ -320,16 +485,18 @@
              if (this.getHealth() + this.getAbsorptionAmount() != this.field_130068_bO)
              {
                  this.field_130068_bO = this.getHealth() + this.getAbsorptionAmount();
@@ -325,7 +363,7 @@
              if (this.experienceTotal != this.lastExperience)
              {
                  this.lastExperience = this.experienceTotal;
-@@ -340,6 +469,20 @@
+@@ -340,6 +507,20 @@
              {
                  this.func_147098_j();
              }
@@ -346,7 +384,7 @@
          }
          catch (Throwable throwable)
          {
-@@ -400,36 +543,85 @@
+@@ -400,36 +581,85 @@
          }
      }
  
@@ -441,7 +479,7 @@
              score.func_96648_a();
          }
  
-@@ -495,7 +687,8 @@
+@@ -495,7 +725,8 @@
  
      public boolean canAttackPlayer(EntityPlayer p_96122_1_)
      {
@@ -451,7 +489,7 @@
      }
  
      public void travelToDimension(int p_71027_1_)
-@@ -526,7 +719,10 @@
+@@ -526,7 +757,10 @@
                  this.triggerAchievement(AchievementList.portal);
              }
  
@@ -463,7 +501,7 @@
              this.lastExperience = -1;
              this.lastHealth = -1.0F;
              this.lastFoodLevel = -1;
-@@ -569,6 +765,11 @@
+@@ -569,6 +803,11 @@
  
      public void wakeUpPlayer(boolean p_70999_1_, boolean p_70999_2_, boolean p_70999_3_)
      {
@@ -475,7 +513,7 @@
          if (this.isPlayerSleeping())
          {
              this.getServerForPlayer().getEntityTracker().func_151248_b(this, new S0BPacketAnimation(this, 2));
-@@ -584,11 +785,27 @@
+@@ -584,11 +823,27 @@
  
      public void mountEntity(Entity p_70078_1_)
      {
@@ -506,7 +544,7 @@
      protected void updateFallState(double p_70064_1_, boolean p_70064_3_) {}
  
      public void handleFalling(double p_71122_1_, boolean p_71122_3_)
-@@ -610,29 +827,64 @@
+@@ -610,29 +865,64 @@
          this.currentWindowId = this.currentWindowId % 100 + 1;
      }
  
@@ -574,7 +612,7 @@
          this.openContainer.windowId = this.currentWindowId;
          this.openContainer.addCraftingToCrafters(this);
      }
-@@ -644,71 +896,150 @@
+@@ -644,71 +934,150 @@
              this.closeScreen();
          }
  
@@ -733,7 +771,7 @@
          this.openContainer.windowId = this.currentWindowId;
          this.openContainer.addCraftingToCrafters(this);
          InventoryMerchant inventorymerchant = ((ContainerMerchant)this.openContainer).getMerchantInventory();
-@@ -725,7 +1056,7 @@
+@@ -725,7 +1094,7 @@
                  merchantrecipelist.func_151391_a(packetbuffer);
                  this.playerNetServerHandler.sendPacket(new S3FPacketCustomPayload("MC|TrList", packetbuffer));
              }
@@ -742,7 +780,7 @@
              {
                  logger.error("Couldn\'t send trade list", ioexception);
              }
-@@ -738,6 +1069,17 @@
+@@ -738,6 +1107,17 @@
  
      public void displayGUIHorse(EntityHorse p_110298_1_, IInventory p_110298_2_)
      {
@@ -760,7 +798,7 @@
          if (this.openContainer != this.inventoryContainer)
          {
              this.closeScreen();
-@@ -745,7 +1087,7 @@
+@@ -745,7 +1125,7 @@
  
          this.getNextWindowId();
          this.playerNetServerHandler.sendPacket(new S2DPacketOpenWindow(this.currentWindowId, 11, p_110298_2_.getInventoryName(), p_110298_2_.getSizeInventory(), p_110298_2_.hasCustomInventoryName(), p_110298_1_.getEntityId()));
@@ -769,7 +807,7 @@
          this.openContainer.windowId = this.currentWindowId;
          this.openContainer.addCraftingToCrafters(this);
      }
-@@ -770,6 +1112,15 @@
+@@ -770,6 +1150,15 @@
      {
          this.playerNetServerHandler.sendPacket(new S30PacketWindowItems(p_71110_1_.windowId, p_71110_2_));
          this.playerNetServerHandler.sendPacket(new S2FPacketSetSlot(-1, -1, this.inventory.getItemStack()));
@@ -785,7 +823,7 @@
      }
  
      public void sendProgressBarUpdate(Container p_71112_1_, int p_71112_2_, int p_71112_3_)
-@@ -779,6 +1130,7 @@
+@@ -779,6 +1168,7 @@
  
      public void closeScreen()
      {
@@ -793,7 +831,7 @@
          this.playerNetServerHandler.sendPacket(new S2EPacketCloseWindow(this.openContainer.windowId));
          this.closeContainer();
      }
-@@ -853,8 +1205,19 @@
+@@ -853,8 +1243,19 @@
      public void setPlayerHealthUpdated()
      {
          this.lastHealth = -1.0E8F;
@@ -813,7 +851,7 @@
      public void addChatComponentMessage(IChatComponent p_146105_1_)
      {
          this.playerNetServerHandler.sendPacket(new S02PacketChat(p_146105_1_));
-@@ -882,7 +1245,24 @@
+@@ -882,7 +1283,24 @@
          this.lastExperience = -1;
          this.lastHealth = -1.0F;
          this.lastFoodLevel = -1;
@@ -838,7 +876,7 @@
      }
  
      protected void onNewPotionEffect(PotionEffect p_70670_1_)
-@@ -1037,6 +1417,114 @@
+@@ -1037,6 +1455,114 @@
          return this.field_143005_bX;
      }
  

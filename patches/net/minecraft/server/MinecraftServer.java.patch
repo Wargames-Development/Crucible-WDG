@@ -808,7 +808,7 @@
  
              worldTickTimes.get(id)[this.tickCounter % 100] = System.nanoTime() - j;
          }
-@@ -656,15 +1019,21 @@
+@@ -656,15 +1019,30 @@
          this.theProfiler.endStartSection("dim_unloading");
          DimensionManager.unloadWorlds(worldTickTimes);
          this.theProfiler.endStartSection("connection");
@@ -818,6 +818,15 @@
          this.theProfiler.endStartSection("players");
 +        MinecraftTimings.playerListTimer.startTiming(); //Crucible
          this.serverConfigManager.sendPlayerInfoToAllPlayers();
++        // All worlds have queued their movement updates. Allow one bulk packet per player
++        // here, after inbound movement, even if riding caused multiple entity updates.
++        if (CrucibleConfigs.configs.crucible_optimization_paceChunkSends)
++        {
++            for (Object entry : this.serverConfigManager.playerEntityList)
++            {
++                ((EntityPlayerMP)entry).sendPendingChunks();
++            }
++        }
 +        MinecraftTimings.playerListTimer.stopTiming(); //Crucible
          this.theProfiler.endStartSection("tickables");
  
@@ -830,7 +839,7 @@
  
          this.theProfiler.endSection();
      }
-@@ -699,6 +1068,13 @@
+@@ -699,6 +1077,13 @@
  
      public WorldServer worldServerForDimension(int p_71218_1_)
      {
@@ -844,7 +853,7 @@
          WorldServer ret = DimensionManager.getWorld(p_71218_1_);
          if (ret == null)
          {
-@@ -784,13 +1160,14 @@
+@@ -784,13 +1169,14 @@
  
      public List getPossibleCompletions(ICommandSender p_71248_1_, String p_71248_2_)
      {
@@ -863,7 +872,7 @@
  
              if (list != null)
              {
-@@ -798,40 +1175,25 @@
+@@ -798,40 +1184,25 @@
  
                  while (iterator.hasNext())
                  {
@@ -912,7 +921,7 @@
      }
  
      public static MinecraftServer getServer()
-@@ -1034,7 +1396,7 @@
+@@ -1034,7 +1405,7 @@
  
      public boolean isServerInOnlineMode()
      {
@@ -921,7 +930,7 @@
      }
  
      public void setOnlineMode(boolean p_71229_1_)
-@@ -1124,7 +1486,7 @@
+@@ -1124,7 +1495,7 @@
  
      public NetworkSystem func_147137_ag()
      {
@@ -930,7 +939,7 @@
      }
  
      @SideOnly(Side.CLIENT)
-@@ -1257,10 +1619,14 @@
+@@ -1257,10 +1628,14 @@
      @SideOnly(Side.SERVER)
      public static void main(String[] p_main_0_)
      {
@@ -945,7 +954,7 @@
              boolean flag = true;
              String s = null;
              String s1 = ".";
-@@ -1356,16 +1722,34 @@
+@@ -1356,16 +1731,34 @@
              {
                  dedicatedserver.setGuiEnabled();
              }
@@ -986,7 +995,7 @@
          }
          catch (Exception exception)
          {
-@@ -1400,15 +1784,70 @@
+@@ -1400,15 +1793,70 @@
      @SideOnly(Side.SERVER)
      public String getPlugins()
      {
@@ -1062,7 +1071,7 @@
      }
  
      @SideOnly(Side.SERVER)
-@@ -1455,9 +1894,213 @@
+@@ -1455,9 +1903,213 @@
          return this.serverStopped;
      }
  
