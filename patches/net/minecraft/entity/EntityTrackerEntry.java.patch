@@ -1,6 +1,10 @@
 --- ../src-base/minecraft/net/minecraft/entity/EntityTrackerEntry.java
 +++ ../src-work/minecraft/net/minecraft/entity/EntityTrackerEntry.java
-@@ -56,9 +56,15 @@
+@@ -53,12 +53,19 @@
+ import net.minecraft.network.play.server.S20PacketEntityProperties;
+ import net.minecraft.potion.PotionEffect;
+ import net.minecraft.util.MathHelper;
++import net.minecraft.world.WorldServer;
  import net.minecraft.world.storage.MapData;
  import org.apache.logging.log4j.LogManager;
  import org.apache.logging.log4j.Logger;
@@ -16,7 +20,18 @@
  public class EntityTrackerEntry
  {
      private static final Logger logger = LogManager.getLogger();
-@@ -131,15 +137,15 @@
+@@ -122,5 +129,10 @@
+             this.posZ = this.myEntity.posZ;
+             this.isDataInitialized = true;
+             this.playerEntitiesUpdated = true;
++            if (this.myEntity.worldObj instanceof WorldServer && p_73122_1_ == this.myEntity.worldObj.playerEntities)
++            {
++                EntityTracker tracker = ((WorldServer)this.myEntity.worldObj).getEntityTracker();
++                if (tracker != null) p_73122_1_ = tracker.candidates.forEntity(this, p_73122_1_);
++            }
+             this.sendEventsToPlayers(p_73122_1_);
+         }
+@@ -131,15 +143,15 @@
              this.func_151259_a(new S1BPacketEntityAttach(0, this.myEntity, this.myEntity.ridingEntity));
          }
  
@@ -35,7 +50,7 @@
  
                  while (iterator.hasNext())
                  {
-@@ -177,6 +183,22 @@
+@@ -177,6 +189,22 @@
                  boolean flag = Math.abs(j1) >= 4 || Math.abs(k1) >= 4 || Math.abs(l1) >= 4 || this.ticks % 60 == 0;
                  boolean flag1 = Math.abs(l - this.lastYaw) >= 4 || Math.abs(i1 - this.lastPitch) >= 4;
  
@@ -58,7 +73,7 @@
                  if (this.ticks > 0 || this.myEntity instanceof EntityArrow)
                  {
                      if (j1 >= -128 && j1 < 128 && k1 >= -128 && k1 < 128 && l1 >= -128 && l1 < 128 && this.ticksSinceLastForcedTeleport <= 400 && !this.ridingEntity)
-@@ -197,7 +219,15 @@
+@@ -197,7 +225,15 @@
                      else
                      {
                          this.ticksSinceLastForcedTeleport = 0;
@@ -75,7 +90,7 @@
                      }
                  }
  
-@@ -224,7 +254,7 @@
+@@ -224,7 +260,7 @@
                  }
  
                  this.sendMetadataToAllAssociatedPlayers();
@@ -84,7 +99,7 @@
                  if (flag)
                  {
                      this.lastScaledXPosition = i;
-@@ -237,7 +267,7 @@
+@@ -237,7 +273,7 @@
                      this.lastYaw = l;
                      this.lastPitch = i1;
                  }
@@ -93,7 +108,7 @@
                  this.ridingEntity = false;
              }
              else
-@@ -275,7 +305,32 @@
+@@ -275,7 +311,32 @@
  
          if (this.myEntity.velocityChanged)
          {
@@ -127,7 +142,7 @@
              this.myEntity.velocityChanged = false;
          }
      }
-@@ -296,6 +351,13 @@
+@@ -296,6 +357,13 @@
  
              if (!set.isEmpty())
              {
@@ -141,7 +156,7 @@
                  this.func_151261_b(new S20PacketEntityProperties(this.myEntity.getEntityId(), set));
              }
  
-@@ -353,6 +415,19 @@
+@@ -353,6 +421,19 @@
  
              if (d0 >= (double)(-this.blocksDistanceThreshold) && d0 <= (double)this.blocksDistanceThreshold && d1 >= (double)(-this.blocksDistanceThreshold) && d1 <= (double)this.blocksDistanceThreshold)
              {
@@ -161,7 +176,7 @@
                  if (!this.trackingPlayers.contains(p_73117_1_) && (this.isPlayerWatchingThisChunk(p_73117_1_) || this.myEntity.forceSpawn))
                  {
                      this.trackingPlayers.add(p_73117_1_);
-@@ -369,6 +444,13 @@
+@@ -369,6 +450,13 @@
                          ServersideAttributeMap serversideattributemap = (ServersideAttributeMap)((EntityLivingBase)this.myEntity).getAttributeMap();
                          Collection collection = serversideattributemap.getWatchedAttributes();
  
@@ -175,7 +190,7 @@
                          if (!collection.isEmpty())
                          {
                              p_73117_1_.playerNetServerHandler.sendPacket(new S20PacketEntityProperties(this.myEntity.getEntityId(), collection));
-@@ -397,6 +479,14 @@
+@@ -397,6 +485,14 @@
                          p_73117_1_.playerNetServerHandler.sendPacket(new S1BPacketEntityAttach(0, this.myEntity, this.myEntity.ridingEntity));
                      }
  
@@ -190,7 +205,7 @@
                      if (this.myEntity instanceof EntityLiving && ((EntityLiving)this.myEntity).getLeashedToEntity() != null)
                      {
                          p_73117_1_.playerNetServerHandler.sendPacket(new S1BPacketEntityAttach(1, this.myEntity, ((EntityLiving)this.myEntity).getLeashedToEntity()));
-@@ -425,6 +515,11 @@
+@@ -425,6 +521,11 @@
                          }
                      }
  
@@ -202,7 +217,7 @@
                      if (this.myEntity instanceof EntityLivingBase)
                      {
                          EntityLivingBase entitylivingbase = (EntityLivingBase)this.myEntity;
-@@ -465,7 +560,10 @@
+@@ -465,7 +566,10 @@
      {
          if (this.myEntity.isDead)
          {
@@ -214,7 +229,7 @@
          }
  
          Packet pkt = FMLNetworkHandler.getEntitySpawningPacket(this.myEntity);
-@@ -491,7 +589,7 @@
+@@ -491,7 +595,7 @@
          {
              return new S0EPacketSpawnObject(this.myEntity, 1);
          }
@@ -223,7 +238,7 @@
          {
              if (this.myEntity instanceof EntityFishHook)
              {
-@@ -528,13 +626,13 @@
+@@ -528,13 +632,13 @@
                  return new S0EPacketSpawnObject(this.myEntity, 76);
              }
              else
@@ -240,7 +255,7 @@
                      byte b0 = 63;
  
                      if (this.myEntity instanceof EntitySmallFireball)
-@@ -584,7 +682,7 @@
+@@ -584,7 +688,7 @@
                  else if (this.myEntity instanceof EntityItemFrame)
                  {
                      EntityItemFrame entityitemframe = (EntityItemFrame)this.myEntity;
@@ -249,7 +264,7 @@
                      s0epacketspawnobject.func_148996_a(MathHelper.floor_float((float)(entityitemframe.field_146063_b * 32)));
                      s0epacketspawnobject.func_148995_b(MathHelper.floor_float((float)(entityitemframe.field_146064_c * 32)));
                      s0epacketspawnobject.func_149005_c(MathHelper.floor_float((float)(entityitemframe.field_146062_d * 32)));
-@@ -593,7 +691,7 @@
+@@ -593,7 +697,7 @@
                  else if (this.myEntity instanceof EntityLeashKnot)
                  {
                      EntityLeashKnot entityleashknot = (EntityLeashKnot)this.myEntity;
@@ -258,7 +273,7 @@
                      s0epacketspawnobject.func_148996_a(MathHelper.floor_float((float)(entityleashknot.field_146063_b * 32)));
                      s0epacketspawnobject.func_148995_b(MathHelper.floor_float((float)(entityleashknot.field_146064_c * 32)));
                      s0epacketspawnobject.func_149005_c(MathHelper.floor_float((float)(entityleashknot.field_146062_d * 32)));
-@@ -607,13 +705,17 @@
+@@ -607,13 +711,17 @@
                  {
                      throw new IllegalArgumentException("Don\'t know how to add " + this.myEntity.getClass() + "!");
                  }
