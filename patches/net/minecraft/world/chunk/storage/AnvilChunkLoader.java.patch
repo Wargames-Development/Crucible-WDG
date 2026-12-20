@@ -1,13 +1,19 @@
 --- ../src-base/minecraft/net/minecraft/world/chunk/storage/AnvilChunkLoader.java
 +++ ../src-work/minecraft/net/minecraft/world/chunk/storage/AnvilChunkLoader.java
-@@ -5,6 +5,7 @@
+@@ -5,10 +5,11 @@
  import java.io.File;
  import java.io.IOException;
  import java.util.ArrayList;
+-import java.util.HashSet;
 +import java.util.Collection;
- import java.util.HashSet;
++import io.github.crucible.ChunkSaveTimings;
  import java.util.Iterator;
  import java.util.List;
+-import java.util.Set;
++import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+ 
+ import net.minecraft.block.Block;
+ import net.minecraft.entity.Entity;
 @@ -26,6 +27,7 @@
  import net.minecraft.world.storage.IThreadedFileIO;
  import net.minecraft.world.storage.ThreadedFileIOBase;
@@ -16,7 +22,7 @@
  import net.minecraftforge.event.world.ChunkDataEvent;
  
  import org.apache.logging.log4j.Level;
-@@ -33,6 +35,11 @@
+@@ -33,14 +35,22 @@
  import org.apache.logging.log4j.Logger;
  
  import cpw.mods.fml.common.FMLLog;
@@ -28,16 +34,40 @@
  
  public class AnvilChunkLoader implements IChunkLoader, IThreadedFileIO
  {
-@@ -41,6 +48,7 @@
-     private Set pendingAnvilChunksCoordinates = new HashSet();
+     private static final Logger logger = LogManager.getLogger();
+-    private List chunksToRemove = new ArrayList();
+-    private Set pendingAnvilChunksCoordinates = new HashSet();
++    // syncLockObject protects both lookup and FIFO order. Replacing an existing snapshot
++    // keeps its original place, just like the former list plus coordinate set.
++    private final Long2ObjectLinkedOpenHashMap<PendingChunk> pendingWrites = new Long2ObjectLinkedOpenHashMap<PendingChunk>();
++    public final ChunkSaveTimings chunkSaveTimings = ChunkSaveTimings.ENABLED ? new ChunkSaveTimings() : null;
      private Object syncLockObject = new Object();
      public final File chunkSaveLocation;
 +    private List checkedTileEntities = new ArrayList(); // Cauldron
      private static final String __OBFID = "CL_00000384";
  
      public AnvilChunkLoader(File p_i2003_1_)
-@@ -68,18 +76,22 @@
-             }
+@@ -50,36 +60,27 @@
+ 
+     public boolean chunkExists(World world, int i, int j)
+     {
+-        ChunkCoordIntPair chunkcoordintpair = new ChunkCoordIntPair(i, j);
+-
+         synchronized (this.syncLockObject)
+         {
+-            if (this.pendingAnvilChunksCoordinates.contains(chunkcoordintpair))
+-            {
+-                Iterator iter = this.chunksToRemove.iterator();
+-                while (iter.hasNext())
+-                {
+-                    PendingChunk pendingChunk = (PendingChunk)iter.next();
+-                    if (pendingChunk.chunkCoordinate.equals(chunkcoordintpair))
+-                    {
+-                        return true;
+-                    }
+-                }
+-            }
++            if (this.pendingWrites.containsKey(ChunkCoordIntPair.chunkXZ2Int(i, j))) return true;
          }
  
 -        return RegionFileCache.createOrLoadRegionFile(this.chunkSaveLocation, i, j).chunkExists(i & 31, j & 31);
@@ -60,7 +90,34 @@
              return chunk;
          }
  
-@@ -156,8 +168,8 @@
+@@ -89,24 +90,10 @@
+     public Object[] loadChunk__Async(World p_75815_1_, int p_75815_2_, int p_75815_3_) throws IOException
+     {
+         NBTTagCompound nbttagcompound = null;
+-        ChunkCoordIntPair chunkcoordintpair = new ChunkCoordIntPair(p_75815_2_, p_75815_3_);
+-        Object object = this.syncLockObject;
+-
+         synchronized (this.syncLockObject)
+         {
+-            if (this.pendingAnvilChunksCoordinates.contains(chunkcoordintpair))
+-            {
+-                Iterator iter = this.chunksToRemove.iterator();
+-                while (iter.hasNext())
+-                {
+-                    PendingChunk pendingChunk = (PendingChunk)iter.next();
+-                    if (pendingChunk.chunkCoordinate.equals(chunkcoordintpair))
+-                    {
+-                        nbttagcompound = pendingChunk.nbtTags;
+-                        break;
+-                    }
+-                }
+-            }
++            PendingChunk pending = this.pendingWrites.get(ChunkCoordIntPair.chunkXZ2Int(p_75815_2_, p_75815_3_));
++            if (pending != null) nbttagcompound = pending.nbtTags;
+         }
+ 
+         if (nbttagcompound == null)
+@@ -156,8 +143,8 @@
              if (!chunk.isAtLocation(p_75822_2_, p_75822_3_))
              {
                  logger.error("Chunk file at " + p_75822_2_ + "," + p_75822_3_ + " is in the wrong location; relocating. (Expected " + p_75822_2_ + ", " + p_75822_3_ + ", got " + chunk.xPosition + ", " + chunk.zPosition + ")");
@@ -71,11 +128,13 @@
                  // Have to move tile entities since we don't load them at this stage
                  NBTTagList tileEntities = p_75822_4_.getCompoundTag("Level").getTagList("TileEntities", 10);
  
-@@ -187,8 +199,18 @@
+@@ -187,79 +174,80 @@
  
      public void saveChunk(World p_75816_1_, Chunk p_75816_2_) throws MinecraftException, IOException
      {
 -        p_75816_1_.checkSessionLock();
++        ChunkSaveTimings profile = this.chunkSaveTimings;
++        long start = profile == null ? 0L : System.nanoTime();
 +        // CraftBukkit start - "handle" exception
 +        try
 +        {
@@ -90,37 +149,97 @@
 +
          try
          {
++            long checked = profile == null ? 0L : System.nanoTime();
              NBTTagCompound nbttagcompound = new NBTTagCompound();
-@@ -230,7 +252,7 @@
+             NBTTagCompound nbttagcompound1 = new NBTTagCompound();
+             nbttagcompound.setTag("Level", nbttagcompound1);
+             this.writeChunkToNBT(p_75816_2_, p_75816_1_, nbttagcompound1);
++            long built = profile == null ? 0L : System.nanoTime();
+             MinecraftForge.EVENT_BUS.post(new ChunkDataEvent.Save(p_75816_2_, nbttagcompound));
++            long posted = profile == null ? 0L : System.nanoTime();
+             this.addChunkToPending(p_75816_2_.getChunkCoordIntPair(), nbttagcompound);
++            if (profile != null) profile.saved(start, checked, built, posted);
+         }
+         catch (Exception exception)
+         {
++            if (profile != null) profile.failed();
+             exception.printStackTrace();
+         }
+     }
+ 
+     protected void addChunkToPending(ChunkCoordIntPair p_75824_1_, NBTTagCompound p_75824_2_)
+     {
+-        Object object = this.syncLockObject;
+-
++        long key = ChunkCoordIntPair.chunkXZ2Int(p_75824_1_.chunkXPos, p_75824_1_.chunkZPos);
++        PendingChunk pending = new PendingChunk(p_75824_1_, p_75824_2_);
+         synchronized (this.syncLockObject)
+         {
+-            if (this.pendingAnvilChunksCoordinates.contains(p_75824_1_))
+-            {
+-                for (int i = 0; i < this.chunksToRemove.size(); ++i)
+-                {
+-                    if (((AnvilChunkLoader.PendingChunk)this.chunksToRemove.get(i)).chunkCoordinate.equals(p_75824_1_))
+-                    {
+-                        this.chunksToRemove.set(i, new AnvilChunkLoader.PendingChunk(p_75824_1_, p_75824_2_));
+-                        return;
+-                    }
+-                }
+-            }
+-
+-            this.chunksToRemove.add(new AnvilChunkLoader.PendingChunk(p_75824_1_, p_75824_2_));
+-            this.pendingAnvilChunksCoordinates.add(p_75824_1_);
+-            ThreadedFileIOBase.threadedIOInstance.queueIO(this);
++            boolean replaced = this.pendingWrites.put(key, pending) != null;
++            if (this.chunkSaveTimings != null) this.chunkSaveTimings.queued(this.pendingWrites.size(), replaced);
++            if (!replaced) ThreadedFileIOBase.threadedIOInstance.queueIO(this);
+         }
+     }
  
      public boolean writeNextIO()
      {
 -        AnvilChunkLoader.PendingChunk pendingchunk = null;
-+        PendingChunk pendingchunktosave = null;
-         Object object = this.syncLockObject;
- 
+-        Object object = this.syncLockObject;
+-
++        PendingChunk pendingchunktosave;
          synchronized (this.syncLockObject)
-@@ -240,15 +262,15 @@
-                 return false;
-             }
- 
+         {
+-            if (this.chunksToRemove.isEmpty())
+-            {
+-                return false;
+-            }
+-
 -            pendingchunk = (AnvilChunkLoader.PendingChunk)this.chunksToRemove.remove(0);
 -            this.pendingAnvilChunksCoordinates.remove(pendingchunk.chunkCoordinate);
-+            pendingchunktosave = (PendingChunk) this.chunksToRemove.remove(0);
-+            this.pendingAnvilChunksCoordinates.remove(pendingchunktosave.chunkCoordinate);
++            if (this.pendingWrites.isEmpty()) return false;
++            pendingchunktosave = this.pendingWrites.removeFirst();
          }
  
 -        if (pendingchunk != null)
-+        if (pendingchunktosave != null)
++        long start = this.chunkSaveTimings == null ? 0L : System.nanoTime();
++        boolean success = false;
++        try
          {
-             try
-             {
+-            try
+-            {
 -                this.writeChunkNBTTags(pendingchunk);
-+                this.writeChunkNBTTags(pendingchunktosave);
-             }
-             catch (Exception exception)
-             {
-@@ -259,7 +281,7 @@
+-            }
+-            catch (Exception exception)
+-            {
+-                exception.printStackTrace();
+-            }
++            this.writeChunkNBTTags(pendingchunktosave);
++            success = true;
+         }
+-
++        catch (Exception exception)
++        {
++            exception.printStackTrace();
++        }
++        finally
++        {
++            if (this.chunkSaveTimings != null) this.chunkSaveTimings.written(System.nanoTime() - start, success);
++        }
          return true;
      }
  
@@ -129,7 +248,16 @@
      {
          DataOutputStream dataoutputstream = RegionFileCache.getChunkOutputStream(this.chunkSaveLocation, p_75821_1_.chunkCoordinate.chunkXPos, p_75821_1_.chunkCoordinate.chunkZPos);
          CompressedStreamTools.write(p_75821_1_.nbtTags, dataoutputstream);
-@@ -307,19 +329,19 @@
+@@ -280,6 +268,8 @@
+ 
+     private void writeChunkToNBT(Chunk p_75820_1_, World p_75820_2_, NBTTagCompound p_75820_3_)
+     {
++        ChunkSaveTimings profile = this.chunkSaveTimings;
++        long start = profile == null ? 0L : System.nanoTime();
+         p_75820_3_.setByte("V", (byte)1);
+         p_75820_3_.setInteger("xPos", p_75820_1_.xPosition);
+         p_75820_3_.setInteger("zPos", p_75820_1_.zPosition);
+@@ -307,19 +297,19 @@
  
                  if (extendedblockstorage.getBlockMSBArray() != null)
                  {
@@ -154,23 +282,48 @@
                  }
  
                  nbttaglist.appendTag(nbttagcompound1);
-@@ -379,17 +401,16 @@
+@@ -328,12 +318,14 @@
+ 
+         p_75820_3_.setTag("Sections", nbttaglist);
+         p_75820_3_.setByteArray("Biomes", p_75820_1_.getBiomeArray());
++        long sectionsDone = profile == null ? 0L : System.nanoTime();
+         p_75820_1_.hasEntities = false;
+         NBTTagList nbttaglist2 = new NBTTagList();
+         Iterator iterator1;
+ 
+         for (i = 0; i < p_75820_1_.entityLists.length; ++i)
+         {
++            if (p_75820_1_.entityLists[i].isEmpty()) continue;
+             iterator1 = p_75820_1_.entityLists[i].iterator();
+ 
+             while (iterator1.hasNext())
+@@ -359,7 +351,8 @@
+         }
+ 
+         p_75820_3_.setTag("Entities", nbttaglist2);
+-        NBTTagList nbttaglist3 = new NBTTagList();
++        long entitiesDone = profile == null ? 0L : System.nanoTime();
++        NBTTagList nbttaglist3 = new NBTTagList(p_75820_1_.chunkTileEntityMap.size());
+         iterator1 = p_75820_1_.chunkTileEntityMap.values().iterator();
+ 
+         while (iterator1.hasNext())
+@@ -379,17 +372,16 @@
          }
  
          p_75820_3_.setTag("TileEntities", nbttaglist3);
 -        List list = p_75820_2_.getPendingBlockUpdates(p_75820_1_, false);
 -
--        if (list != null)
++        long tilesDone = profile == null ? 0L : System.nanoTime();
 +        Collection<NextTickListEntry> list = p_75820_2_.getPendingBlockUpdates(p_75820_1_, false);
-+        if(list == null)
++        long found = profile == null ? 0L : System.nanoTime();
+         if (list != null)
          {
-+        	return;
-+        }
              long k = p_75820_2_.getTotalWorldTime();
-             NBTTagList nbttaglist1 = new NBTTagList();
+-            NBTTagList nbttaglist1 = new NBTTagList();
 -            Iterator iterator = list.iterator();
 -
 -            while (iterator.hasNext())
++            NBTTagList nbttaglist1 = new NBTTagList(list.size());
 +            for(Iterator<NextTickListEntry> iterator = list.iterator(); iterator.hasNext();)
              {
 -                NextTickListEntry nextticklistentry = (NextTickListEntry)iterator.next();
@@ -178,15 +331,19 @@
                  NBTTagCompound nbttagcompound2 = new NBTTagCompound();
                  nbttagcompound2.setInteger("i", Block.getIdFromBlock(nextticklistentry.func_151351_a()));
                  nbttagcompound2.setInteger("x", nextticklistentry.xCoord);
-@@ -401,7 +422,6 @@
-             }
+@@ -402,6 +394,11 @@
  
              p_75820_3_.setTag("TileTicks", nbttaglist1);
--        }
+         }
++        if (profile != null)
++        {
++            profile.serialized(start, sectionsDone, entitiesDone, tilesDone);
++            profile.scheduledTicks(tilesDone, found, System.nanoTime());
++        }
      }
  
      private Chunk readChunkFromNBT(World p_75823_1_, NBTTagCompound p_75823_2_)
-@@ -455,6 +475,8 @@
+@@ -455,6 +452,8 @@
  
      public void loadEntities(World p_75823_1_, NBTTagCompound p_75823_2_, Chunk chunk)
      {
@@ -195,7 +352,7 @@
          NBTTagList nbttaglist1 = p_75823_2_.getTagList("Entities", 10);
  
          if (nbttaglist1 != null)
-@@ -468,24 +490,31 @@
+@@ -468,24 +467,31 @@
                  if (entity2 != null)
                  {
                      chunk.addEntity(entity2);
@@ -236,7 +393,7 @@
          NBTTagList nbttaglist2 = p_75823_2_.getTagList("TileEntities", 10);
  
          if (nbttaglist2 != null)
-@@ -497,11 +526,35 @@
+@@ -497,11 +503,35 @@
  
                  if (tileentity != null)
                  {
@@ -272,7 +429,7 @@
          if (p_75823_2_.hasKey("TileTicks", 9))
          {
              NBTTagList nbttaglist3 = p_75823_2_.getTagList("TileTicks", 10);
-@@ -515,6 +568,7 @@
+@@ -515,6 +545,7 @@
                  }
              }
          }

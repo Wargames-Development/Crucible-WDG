@@ -1,15 +1,29 @@
 --- ../src-base/minecraft/net/minecraft/nbt/NBTTagList.java
 +++ ../src-work/minecraft/net/minecraft/nbt/NBTTagList.java
-@@ -9,7 +9,7 @@
+@@ -9,10 +9,21 @@
  
  public class NBTTagList extends NBTBase
  {
 -    private List tagList = new ArrayList();
-+    private List<NBTBase> tagList = new ArrayList<NBTBase>();
++    private List<NBTBase> tagList;
      private byte tagType = 0;
      private static final String __OBFID = "CL_00001224";
  
-@@ -192,11 +192,11 @@
++    public NBTTagList()
++    {
++        this.tagList = new ArrayList<NBTBase>();
++    }
++
++    // Only used with known in-memory counts when saving, never with lengths read from NBT.
++    public NBTTagList(int capacity)
++    {
++        this.tagList = new ArrayList<NBTBase>(capacity);
++    }
++
+     void write(DataOutput p_74734_1_) throws IOException
+     {
+         if (!this.tagList.isEmpty())
+@@ -192,11 +203,11 @@
      {
          NBTTagList nbttaglist = new NBTTagList();
          nbttaglist.tagType = this.tagType;
@@ -25,7 +39,7 @@
              NBTBase nbtbase1 = nbtbase.copy();
              nbttaglist.tagList.add(nbtbase1);
          }
-@@ -228,4 +228,21 @@
+@@ -228,4 +239,21 @@
      {
          return this.tagType;
      }
