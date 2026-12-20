@@ -1,12 +1,15 @@
 --- ../src-base/minecraft/net/minecraft/server/management/PlayerManager.java
 +++ ../src-work/minecraft/net/minecraft/server/management/PlayerManager.java
-@@ -18,14 +18,19 @@
+@@ -18,17 +18,31 @@
  import org.apache.logging.log4j.LogManager;
  import org.apache.logging.log4j.Logger;
  
 +//CraftBukkit start
++import java.util.BitSet;
 +import java.util.Collections;
 +import java.util.Queue;
++import io.github.crucible.ChunkWatchWindow;
++import io.github.crucible.WatcherTimings;
 +// CraftBukkit end
 +
  public class PlayerManager
@@ -18,11 +21,21 @@
 -    private final List chunkWatcherWithPlayers = new ArrayList();
 -    private final List playerInstanceList = new ArrayList();
 +    private final Queue chunkWatcherWithPlayers = new java.util.concurrent.ConcurrentLinkedQueue(); // CraftBukkit ArrayList -> ConcurrentLinkedQueue
-+    private final Queue playerInstanceList = new java.util.concurrent.ConcurrentLinkedQueue(); // CraftBukkit ArrayList -> ConcurrentLinkedQueue
++    // Preserve insertion order without scanning every player's watchers on each last unwatch.
++    private final java.util.Set<PlayerInstance> playerInstanceList = Collections.synchronizedSet(new java.util.LinkedHashSet<PlayerInstance>());
++    private final WatcherTimings watcherTimings = WatcherTimings.ENABLED ? new WatcherTimings() : null;
++    private ChunkWatchWindow watchWindow;
      private int playerViewRadius;
      private long previousTotalWorldTime;
-     private final int[][] xzDirectionsConst = new int[][] {{1, 0}, {0, 1}, { -1, 0}, {0, -1}};
-@@ -37,6 +42,14 @@
+-    private final int[][] xzDirectionsConst = new int[][] {{1, 0}, {0, 1}, { -1, 0}, {0, -1}};
++    static
++    {
++        field_152627_a.info("Crucible chunk watcher optimization installed");
++    }
+     private static final String __OBFID = "CL_00001434";
+ 
+     public PlayerManager(WorldServer p_i1176_1_)
+@@ -37,6 +51,14 @@
          this.func_152622_a(p_i1176_1_.func_73046_m().getConfigurationManager().getViewDistance());
      }
  
@@ -37,18 +50,26 @@
      public WorldServer getWorldServer()
      {
          return this.theWorldServer;
-@@ -51,27 +64,38 @@
+@@ -44,6 +66,7 @@
+ 
+     public void updatePlayerInstances()
+     {
++        if (WatcherTimings.ENABLED) this.watcherTimings.tick(this.theWorldServer.provider.dimensionId);
+         long i = this.theWorldServer.getTotalWorldTime();
+         int j;
+         PlayerManager.PlayerInstance playerinstance;
+@@ -51,27 +74,37 @@
          if (i - this.previousTotalWorldTime > 8000L)
          {
              this.previousTotalWorldTime = i;
-+            // CraftBukkit start - Use iterator
-+            java.util.Iterator iterator = this.playerInstanceList.iterator();
- 
+-
 -            for (j = 0; j < this.playerInstanceList.size(); ++j)
-+            while (iterator.hasNext())
++            // Snapshot only on the 8000-tick sweep. Chunk callbacks can change the set during iteration.
++            for (PlayerInstance current : this.playerInstanceList.toArray(new PlayerInstance[0]))
              {
 -                playerinstance = (PlayerManager.PlayerInstance)this.playerInstanceList.get(j);
-+                playerinstance = (PlayerManager.PlayerInstance)iterator.next();
++                if (!this.playerInstanceList.contains(current)) continue;
++                playerinstance = current;
                  playerinstance.sendChunkUpdate();
                  playerinstance.processChunk();
              }
@@ -81,7 +102,7 @@
              WorldProvider worldprovider = this.theWorldServer.provider;
  
              if (!worldprovider.canRespawnHere())
-@@ -102,6 +126,20 @@
+@@ -102,6 +135,20 @@
          return playerinstance;
      }
  
@@ -102,7 +123,131 @@
      public void markBlockForUpdate(int p_151250_1_, int p_151250_2_, int p_151250_3_)
      {
          int l = p_151250_1_ >> 4;
-@@ -275,7 +313,7 @@
+@@ -144,56 +191,24 @@
+ 
+     public void filterChunkLoadQueue(EntityPlayerMP p_72691_1_)
+     {
+-        ArrayList arraylist = new ArrayList(p_72691_1_.loadedChunks);
+-        int i = 0;
+-        int j = this.playerViewRadius;
+-        int k = (int)p_72691_1_.posX >> 4;
+-        int l = (int)p_72691_1_.posZ >> 4;
+-        int i1 = 0;
+-        int j1 = 0;
+-        ChunkCoordIntPair chunkcoordintpair = this.getOrCreateChunkWatcher(k, l, true).chunkLocation;
+-        p_72691_1_.loadedChunks.clear();
++        this.filterChunkLoadQueue(p_72691_1_, (int)p_72691_1_.posX >> 4, (int)p_72691_1_.posZ >> 4, null);
++    }
+ 
+-        if (arraylist.contains(chunkcoordintpair))
+-        {
+-            p_72691_1_.loadedChunks.add(chunkcoordintpair);
+-        }
++    private void filterChunkLoadQueue(EntityPlayerMP player, int centerX, int centerZ, List<ChunkCoordIntPair> entering)
++    {
++        ChunkWatchWindow window = this.watchWindow;
++        BitSet pending = window.pending(player.loadedChunks, centerX, centerZ);
++        BitSet visits = window.visits(pending, entering);
++        if (!player.loadedChunks.isEmpty()) player.loadedChunks.clear();
+ 
+-        int k1;
+-
+-        for (k1 = 1; k1 <= j * 2; ++k1)
++        // The overlap already has watchers. Preserve spiral creation order for asynchronous loads
++        // and reuse the watcher's own coordinate object for each queued chunk.
++        for (int index = visits.nextSetBit(0); index >= 0; index = visits.nextSetBit(index + 1))
+         {
+-            for (int l1 = 0; l1 < 2; ++l1)
+-            {
+-                int[] aint = this.xzDirectionsConst[i++ % 4];
+-
+-                for (int i2 = 0; i2 < k1; ++i2)
+-                {
+-                    i1 += aint[0];
+-                    j1 += aint[1];
+-                    chunkcoordintpair = this.getOrCreateChunkWatcher(k + i1, l + j1, true).chunkLocation;
+-
+-                    if (arraylist.contains(chunkcoordintpair))
+-                    {
+-                        p_72691_1_.loadedChunks.add(chunkcoordintpair);
+-                    }
+-                }
+-            }
++            ChunkCoordIntPair offset = window.offset(index);
++            PlayerInstance watcher = this.getOrCreateChunkWatcher(centerX + offset.chunkXPos, centerZ + offset.chunkZPos, true);
++            if (pending.get(index)) player.loadedChunks.add(watcher.chunkLocation);
+         }
+-
+-        i %= 4;
+-
+-        for (k1 = 0; k1 < j * 2; ++k1)
+-        {
+-            i1 += this.xzDirectionsConst[i][0];
+-            j1 += this.xzDirectionsConst[i][1];
+-            chunkcoordintpair = this.getOrCreateChunkWatcher(k + i1, l + j1, true).chunkLocation;
+-
+-            if (arraylist.contains(chunkcoordintpair))
+-            {
+-                p_72691_1_.loadedChunks.add(chunkcoordintpair);
+-            }
+-        }
+     }
+ 
+     public void removePlayer(EntityPlayerMP p_72695_1_)
+@@ -236,35 +251,31 @@
+         {
+             int k = (int)p_72685_1_.managedPosX >> 4;
+             int l = (int)p_72685_1_.managedPosZ >> 4;
+-            int i1 = this.playerViewRadius;
+             int j1 = i - k;
+             int k1 = j - l;
+-            List<ChunkCoordIntPair> chunksToLoad = new ArrayList<ChunkCoordIntPair>();
+ 
+             if (j1 != 0 || k1 != 0)
+             {
+-                for (int l1 = i - i1; l1 <= i + i1; ++l1)
++                long start = WatcherTimings.ENABLED ? System.nanoTime() : 0L;
++                List<ChunkCoordIntPair> entering = this.watchWindow.outside(-j1, -k1);
++                // Reflect the entering strips around the old center in reverse order. This gives
++                // each departing position exactly once, in the original X-major unwatch order.
++                for (int index = entering.size() - 1; index >= 0; --index)
+                 {
+-                    for (int i2 = j - i1; i2 <= j + i1; ++i2)
+-                    {
+-                        if (!this.overlaps(l1, i2, k, l, i1))
+-                        {
+-                            chunksToLoad.add(new ChunkCoordIntPair(l1, i2));
+-                        }
+-
+-                        if (!this.overlaps(l1 - j1, i2 - k1, i, j, i1))
+-                        {
+-                            PlayerManager.PlayerInstance playerinstance = this.getOrCreateChunkWatcher(l1 - j1, i2 - k1, false);
+-
+-                            if (playerinstance != null)
+-                            {
+-                                playerinstance.removePlayer(p_72685_1_);
+-                            }
+-                        }
+-                    }
++                    ChunkCoordIntPair offset = entering.get(index);
++                    PlayerInstance watcher = this.getOrCreateChunkWatcher(k - offset.chunkXPos, l - offset.chunkZPos, false);
++                    if (watcher != null) watcher.removePlayer(p_72685_1_);
+                 }
+ 
+-                this.filterChunkLoadQueue(p_72685_1_);
++                long removed = WatcherTimings.ENABLED ? System.nanoTime() : 0L;
++                int backlog = WatcherTimings.ENABLED ? p_72685_1_.loadedChunks.size() : 0;
++                this.filterChunkLoadQueue(p_72685_1_, i, j, entering);
++                long filtered = WatcherTimings.ENABLED ? System.nanoTime() : 0L;
++                List<ChunkCoordIntPair> chunksToLoad = new ArrayList<ChunkCoordIntPair>(entering.size());
++                for (ChunkCoordIntPair offset : entering)
++                {
++                    chunksToLoad.add(new ChunkCoordIntPair(i + offset.chunkXPos, j + offset.chunkZPos));
++                }
+                 p_72685_1_.managedPosX = p_72685_1_.posX;
+                 p_72685_1_.managedPosZ = p_72685_1_.posZ;
+                 // send nearest chunks first
+@@ -275,10 +286,12 @@
                      this.getOrCreateChunkWatcher(pair.chunkXPos, pair.chunkZPos, true).addPlayer(p_72685_1_);
                  }
  
@@ -111,7 +256,20 @@
                  {
                      java.util.Collections.sort(p_72685_1_.loadedChunks, new net.minecraftforge.common.util.ChunkCoordComparator(p_72685_1_));
                  }
-@@ -541,7 +579,7 @@
++
++                if (WatcherTimings.ENABLED) this.watcherTimings.record(start, removed, filtered, entering.size(), backlog);
+             }
+         }
+     }
+@@ -337,6 +350,7 @@
+             }
+ 
+             this.playerViewRadius = p_152622_1_;
++            this.watchWindow = new ChunkWatchWindow(this.playerViewRadius);
+         }
+     }
+ 
+@@ -541,7 +555,7 @@
                      {
                          i = this.chunkLocation.chunkXPos * 16;
                          j = this.chunkLocation.chunkZPos * 16;

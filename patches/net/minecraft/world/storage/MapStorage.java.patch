@@ -1,0 +1,21 @@
+--- ../src-base/minecraft/net/minecraft/world/storage/MapStorage.java
++++ ../src-work/minecraft/net/minecraft/world/storage/MapStorage.java
+@@ -1,5 +1,6 @@
+ package net.minecraft.world.storage;
+ 
++import io.github.crucible.SaveTimings;
+ import java.io.DataInputStream;
+ import java.io.DataOutputStream;
+ import java.io.File;
+@@ -122,7 +123,11 @@
+                 if (file1 != null)
+                 {
+                     NBTTagCompound nbttagcompound = new NBTTagCompound();
++                    SaveTimings profile = p_75747_1_ instanceof net.minecraft.scoreboard.ScoreboardSaveData
++                            ? SaveTimings.current() : null;
++                    long start = profile == null ? 0 : System.nanoTime();
+                     p_75747_1_.writeToNBT(nbttagcompound);
++                    if (profile != null) profile.recordScoreboard(System.nanoTime() - start);
+                     NBTTagCompound nbttagcompound1 = new NBTTagCompound();
+                     nbttagcompound1.setTag("data", nbttagcompound);
+                     FileOutputStream fileoutputstream = new FileOutputStream(file1);

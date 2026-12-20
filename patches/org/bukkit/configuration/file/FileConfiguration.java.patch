@@ -1,0 +1,21 @@
+--- ../src-base/minecraft/org/bukkit/configuration/file/FileConfiguration.java
++++ ../src-work/minecraft/org/bukkit/configuration/file/FileConfiguration.java
+@@ -2,6 +2,7 @@
+ 
+ import com.google.common.base.Charsets;
+ import com.google.common.io.Files;
++import io.github.crucible.SaveTimings;
+ 
+ import org.apache.commons.lang.Validate;
+ import org.bukkit.configuration.InvalidConfigurationException;
+@@ -100,7 +101,10 @@
+ 
+         Files.createParentDirs(file);
+ 
++        SaveTimings profile = SaveTimings.current();
++        long start = profile == null ? 0 : System.nanoTime();
+         String data = saveToString();
++        if (profile != null) profile.recordSerialization(System.nanoTime() - start);
+ 
+         Writer writer = new OutputStreamWriter(new FileOutputStream(file), UTF8_OVERRIDE && !UTF_BIG ? Charsets.UTF_8 : Charset.defaultCharset());
+ 
