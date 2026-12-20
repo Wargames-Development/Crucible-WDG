@@ -1,10 +1,11 @@
 --- ../src-base/minecraft/net/minecraft/world/gen/ChunkProviderServer.java
 +++ ../src-work/minecraft/net/minecraft/world/gen/ChunkProviderServer.java
-@@ -1,14 +1,13 @@
+@@ -1,14 +1,14 @@
  package net.minecraft.world.gen;
  
 -import com.google.common.collect.Lists;
 +import io.github.crucible.SaveTimings;
++import io.github.crucible.UnloadTimings;
  import cpw.mods.fml.common.registry.GameRegistry;
 -import java.io.IOException;
 +
@@ -19,7 +20,7 @@
  import net.minecraft.crash.CrashReport;
  import net.minecraft.crash.CrashReportCategory;
  import net.minecraft.entity.EnumCreatureType;
-@@ -18,7 +17,6 @@
+@@ -18,7 +18,6 @@
  import net.minecraft.util.ReportedException;
  import net.minecraft.world.ChunkCoordIntPair;
  import net.minecraft.world.ChunkPosition;
@@ -27,7 +28,7 @@
  import net.minecraft.world.World;
  import net.minecraft.world.WorldServer;
  import net.minecraft.world.chunk.Chunk;
-@@ -29,13 +27,40 @@
+@@ -29,13 +28,40 @@
  import net.minecraftforge.common.DimensionManager;
  import net.minecraftforge.common.ForgeChunkManager;
  import net.minecraftforge.common.chunkio.ChunkIOExecutor;
@@ -69,7 +70,7 @@
      private Set chunksToUnload = Collections.newSetFromMap(new ConcurrentHashMap());
      private Chunk defaultEmptyChunk;
      public IChunkProvider currentChunkProvider;
-@@ -45,10 +70,26 @@
+@@ -45,10 +71,26 @@
      public List loadedChunks = new ArrayList();
      public WorldServer worldObj;
      private Set<Long> loadingChunks = com.google.common.collect.Sets.newHashSet();
@@ -77,7 +78,7 @@
 +*/
 +
 +    private static final Logger logger = LogManager.getLogger();
-+    public LongHashSet chunksToUnload = new LongHashSet(); // LongHashSet
++    public LongHashSet chunksToUnload = io.github.crucible.ChunkSaveTimings.ENABLED ? new UnloadTimings() : new LongHashSet();
 +    public Chunk defaultEmptyChunk;
 +    public IChunkProvider currentChunkProvider;
 +    public IChunkLoader currentChunkLoader;
@@ -96,7 +97,7 @@
          this.defaultEmptyChunk = new EmptyChunk(p_i1520_1_, 0, 0);
          this.worldObj = p_i1520_1_;
          this.currentChunkLoader = p_i1520_2_;
-@@ -57,16 +98,26 @@
+@@ -57,16 +99,26 @@
  
      public boolean chunkExists(int p_73149_1_, int p_73149_2_)
      {
@@ -125,7 +126,7 @@
          if (this.worldObj.provider.canRespawnHere() && DimensionManager.shouldLoadSpawn(this.worldObj.provider.dimensionId))
          {
              ChunkCoordinates chunkcoordinates = this.worldObj.getSpawnPoint();
-@@ -74,26 +125,46 @@
+@@ -74,26 +126,46 @@
              int l = p_73241_2_ * 16 + 8 - chunkcoordinates.posZ;
              short short1 = 128;
  
@@ -180,7 +181,7 @@
      }
  
      public Chunk loadChunk(int p_73158_1_, int p_73158_2_)
-@@ -103,9 +174,9 @@
+@@ -103,9 +175,9 @@
  
      public Chunk loadChunk(int par1, int par2, Runnable runnable)
      {
@@ -193,7 +194,7 @@
          AnvilChunkLoader loader = null;
  
          if (this.currentChunkLoader instanceof AnvilChunkLoader)
-@@ -113,6 +184,8 @@
+@@ -113,6 +185,8 @@
              loader = (AnvilChunkLoader) this.currentChunkLoader;
          }
  
@@ -202,7 +203,7 @@
          // We can only use the queue for already generated chunks
          if (chunk == null && loader != null && loader.chunkExists(this.worldObj, par1, par2))
          {
-@@ -142,18 +215,19 @@
+@@ -142,18 +216,19 @@
  
      public Chunk originalLoadChunk(int p_73158_1_, int p_73158_2_)
      {
@@ -227,7 +228,7 @@
              if (chunk == null)
              {
                  chunk = this.safeLoadChunk(p_73158_1_, p_73158_2_);
-@@ -176,18 +250,53 @@
+@@ -176,18 +251,53 @@
                          CrashReport crashreport = CrashReport.makeCrashReport(throwable, "Exception generating new chunk");
                          CrashReportCategory crashreportcategory = crashreport.makeCategory("Chunk to be generated");
                          crashreportcategory.addCrashSection("Location", String.format("%d,%d", new Object[] {Integer.valueOf(p_73158_1_), Integer.valueOf(p_73158_2_)}));
@@ -286,7 +287,7 @@
          }
  
          return chunk;
-@@ -195,11 +304,45 @@
+@@ -195,11 +305,45 @@
  
      public Chunk provideChunk(int p_73154_1_, int p_73154_2_)
      {
@@ -335,7 +336,7 @@
      {
          if (this.currentChunkLoader == null)
          {
-@@ -209,6 +352,7 @@
+@@ -209,6 +353,7 @@
          {
              try
              {
@@ -343,7 +344,7 @@
                  Chunk chunk = this.currentChunkLoader.loadChunk(this.worldObj, p_73239_1_, p_73239_2_);
  
                  if (chunk != null)
-@@ -217,8 +361,11 @@
+@@ -217,8 +362,11 @@
  
                      if (this.currentChunkProvider != null)
                      {
@@ -355,7 +356,7 @@
                  }
  
                  return chunk;
-@@ -231,7 +378,7 @@
+@@ -231,7 +379,7 @@
          }
      }
  
@@ -364,7 +365,7 @@
      {
          if (this.currentChunkLoader != null)
          {
-@@ -246,7 +393,7 @@
+@@ -246,7 +394,7 @@
          }
      }
  
@@ -373,7 +374,7 @@
      {
          if (this.currentChunkLoader != null)
          {
-@@ -254,15 +401,18 @@
+@@ -254,15 +402,18 @@
              {
                  p_73242_1_.lastSaveTime = this.worldObj.getTotalWorldTime();
                  this.currentChunkLoader.saveChunk(this.worldObj, p_73242_1_);
@@ -393,7 +394,7 @@
          }
      }
  
-@@ -276,21 +426,56 @@
+@@ -276,21 +427,56 @@
  
              if (this.currentChunkProvider != null)
              {
@@ -453,7 +454,7 @@
  
              if (p_73151_1_)
              {
-@@ -309,7 +494,9 @@
+@@ -309,7 +495,9 @@
                  }
              }
          }
@@ -464,7 +465,7 @@
          return true;
      }
  
-@@ -325,36 +512,74 @@
+@@ -325,36 +513,85 @@
      {
          if (!this.worldObj.levelSaving)
          {
@@ -481,6 +482,7 @@
 +            // Cauldron end
 +            // CraftBukkit start
 +            Server server = this.worldObj.getServer();
++            UnloadTimings stats = chunksToUnload instanceof UnloadTimings ? (UnloadTimings) chunksToUnload : null;
  
 -            for (int i = 0; i < 100; ++i)
 +            for (int i = 0; i < 100 && !this.chunksToUnload.isEmpty(); i++)
@@ -493,6 +495,7 @@
                  {
 -                    Long olong = (Long)this.chunksToUnload.iterator().next();
 -                    Chunk chunk = (Chunk)this.loadedChunkHashMap.getValueByKey(olong.longValue());
++                    if (stats != null) stats.missing();
 +                    continue;
 +                }
  
@@ -509,6 +512,7 @@
 +                // Cauldron static - check if the chunk was accessed recently and keep it loaded if there are players in world
 +                if (!shouldUnloadChunk(chunk) && this.worldObj.playerEntities.size() > 0)
 +                {
++                    if (stats != null) stats.recent();
 +                    CauldronHooks.logChunkUnload(this, chunk.xPosition, chunk.zPosition, "** Chunk kept from unloading due to recent activity");
 +                    continue;
 +                }
@@ -518,13 +522,19 @@
 +                ChunkUnloadEvent event = new ChunkUnloadEvent(chunk.bukkitChunk);
 +                server.getPluginManager().callEvent(event);
 +
-+                if (!event.isCancelled())
++                if (event.isCancelled())
++                {
++                    if (stats != null) stats.cancelled();
++                }
++                else
 +                {
 +                    CauldronHooks.logChunkUnload(this, chunk.xPosition, chunk.zPosition, "Unloading Chunk at");
 +
 +                    chunk.onChunkUnload();
++                    long start = stats == null ? 0L : System.nanoTime();
 +                    this.safeSaveChunk(chunk);
 +                    this.safeSaveExtraChunkData(chunk);
++                    if (stats != null) stats.saved(start);
 +                    // Update neighbor counts
 +                    for (int x = -2; x < 3; x++) {
 +                        for (int z = -2; z < 3; z++) {
@@ -540,7 +550,9 @@
                          }
                      }
 +                    this.loadedChunkHashMap_KC.remove(chunkcoordinates); // CraftBukkit, will pass to chunkt_TH
++                    if (stats != null) start = System.nanoTime();
 +                    this.loadedChunks.remove(chunk);
++                    if (stats != null) stats.unloaded(start);
  
 -                    this.chunksToUnload.remove(olong);
 -                    this.loadedChunkHashMap.remove(olong.longValue());
@@ -557,7 +569,7 @@
              if (this.currentChunkLoader != null)
              {
                  this.currentChunkLoader.chunkTick();
-@@ -371,7 +596,7 @@
+@@ -371,7 +608,7 @@
  
      public String makeString()
      {
@@ -566,7 +578,7 @@
      }
  
      public List getPossibleCreatures(EnumCreatureType p_73155_1_, int p_73155_2_, int p_73155_3_, int p_73155_4_)
-@@ -386,8 +611,33 @@
+@@ -386,8 +623,33 @@
  
      public int getLoadedChunkCount()
      {
