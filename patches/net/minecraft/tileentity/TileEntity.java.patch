@@ -54,13 +54,21 @@
          }
  
          if (tileentity != null)
-@@ -282,6 +298,31 @@
+@@ -282,6 +298,39 @@
          addMapping(TileEntityFlowerPot.class, "FlowerPot");
      }
  
 +    // CraftBukkit start
 +    public InventoryHolder getOwner()
 +    {
++        // Virtual inventories (e.g. Et Futurum composters) have slots but no backing world.
++        if (worldObj == null)
++        {
++            return this instanceof net.minecraft.inventory.IInventory
++                    ? new io.github.crucible.wrapper.ModInventoryWrapper((net.minecraft.inventory.IInventory) this).getHolder()
++                    : null;
++        }
++
 +        org.bukkit.block.BlockState state = worldObj.getWorld().getBlockAt(xCoord, yCoord, zCoord).getState();
 +
 +        if (state instanceof InventoryHolder)
