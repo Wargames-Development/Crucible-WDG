@@ -113,7 +113,8 @@ public class CraftWorld implements World {
 
     public Block getBlockAt(int x, int y, int z) {
         Chunk chunk = getChunkAt(x >> 4, z >> 4);
-        return chunk == null ? null : chunk.getBlock(x & 0xF, y & 0xFF, z & 0xF);
+        // Only X/Z are chunk-local. BlockFormEvent updates must target the Y checked by the world.
+        return chunk == null ? null : chunk.getBlock(x & 0xF, y, z & 0xF);
     }
 
     public int getBlockTypeIdAt(int x, int y, int z) {

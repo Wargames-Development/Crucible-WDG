@@ -270,8 +270,15 @@ public class CraftBlock implements Block {
         }
     }
 
+    // A relative lookup can be outside the world. Never wrap it into another section.
+    private net.minecraft.world.chunk.Chunk chunkForRead() {
+        net.minecraft.world.chunk.Chunk handle = chunk.getHandle();
+        return y >= 0 && (y >> 4) < handle.getBlockStorageArray().length ? handle : null;
+    }
+
     public byte getData() {
-        return (byte) chunk.getHandle().getBlockMetadata(this.x & 0xF, this.y & 0xFF, this.z & 0xF);
+        net.minecraft.world.chunk.Chunk handle = chunkForRead();
+        return handle == null ? 0 : (byte) handle.getBlockMetadata(x & 0xF, y, z & 0xF);
     }
 
     public void setData(final byte data) {
@@ -309,19 +316,25 @@ public class CraftBlock implements Block {
     @Deprecated
     @Override
     public int getTypeId() {
-        return CraftMagicNumbers.getId(chunk.getHandle().getBlock(this.x & 0xF, this.y & 0xFF, this.z & 0xF));
+        net.minecraft.world.chunk.Chunk handle = chunkForRead();
+        return handle == null ? 0 : CraftMagicNumbers.getId(handle.getBlock(x & 0xF, y, z & 0xF));
     }
 
     public byte getLightLevel() {
         return (byte) chunk.getHandle().worldObj.getBlockLightValue(this.x, this.y, this.z);
     }
 
+    private byte getSavedLight(EnumSkyBlock type) {
+        net.minecraft.world.chunk.Chunk handle = chunkForRead();
+        return handle == null ? 0 : (byte) handle.getSavedLightValue(type, x & 0xF, y, z & 0xF);
+    }
+
     public byte getLightFromSky() {
-        return (byte) chunk.getHandle().getSavedLightValue(EnumSkyBlock.Sky, this.x & 0xF, this.y & 0xFF, this.z & 0xF);
+        return getSavedLight(EnumSkyBlock.Sky);
     }
 
     public byte getLightFromBlocks() {
-        return (byte) chunk.getHandle().getSavedLightValue(EnumSkyBlock.Block, this.x & 0xF, this.y & 0xFF, this.z & 0xF);
+        return getSavedLight(EnumSkyBlock.Block);
     }
 
     public Block getFace(final BlockFace face) {
